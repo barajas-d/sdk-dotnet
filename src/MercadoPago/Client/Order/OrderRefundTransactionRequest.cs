@@ -21,6 +21,11 @@ namespace MercadoPago.Client.Order
         /// </summary>
         public string Amount { get; set; }
 
+        /// <summary>
+        /// Optional receiver identifier for a refund of this transaction.
+        /// </summary>
+        public string ReceiverId { get; set; }
+
     }
 
 }

@@ -32,5 +32,29 @@ namespace MercadoPago.Client.Order
         /// differential pricing, and 3-D Secure settings.
         /// </summary>
         public OrderOnlineConfigRequest Online { get; set; }
+
+        /// <summary>
+        /// QR Code configuration for order creation.
+        /// </summary>
+        [Newtonsoft.Json.JsonProperty("qr")]
+        public OrderQrConfigRequest Qr { get; set; }
+    }
+
+    /// <summary>
+    /// QR Code configuration supplied when creating an order.
+    /// </summary>
+    public class OrderQrConfigRequest
+    {
+        /// <summary>
+        /// External identifier of the point of sale associated with the order.
+        /// </summary>
+        [Newtonsoft.Json.JsonProperty("external_pos_id")]
+        public string ExternalPosId { get; set; }
+
+        /// <summary>
+        /// QR mode: static, dynamic, or hybrid.
+        /// </summary>
+        [Newtonsoft.Json.JsonProperty("mode")]
+        public string Mode { get; set; }
     }
 }

@@ -20,6 +20,20 @@ namespace MercadoPago.Client.Order
         /// <seealso cref="OrderRefundTransactionRequest"/>
         public IList<OrderRefundTransactionRequest> Transactions { get; set; }
 
+        /// <summary>
+        /// Optional user ID of the participant to refund.
+        /// </summary>
+        public long? UserId { get; set; }
+
+        /// <remarks>
+        /// Point refunds may specify the participant using the numeric <c>user_id</c> field.
+        /// Omit this property when refunding a different order variant without a user ID.
+        /// </remarks>
+        /// <summary>
+        /// Optional receiver ID of the participant to refund.
+        /// </summary>
+        public string ReceiverId { get; set; }
+
     }
 
 }

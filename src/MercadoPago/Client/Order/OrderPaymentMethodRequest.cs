@@ -27,6 +27,7 @@ namespace MercadoPago.Client.Order
 
         /// <summary>
         /// Text that appears on the payer's card statement (e.g., "MERCADOPAGO").
+        /// Optional for Wallet Connect order creation; accepts up to 50 characters.
         /// </summary>
         public string StatementDescriptor { get; set; }
 

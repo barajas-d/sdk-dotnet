@@ -39,6 +39,11 @@ namespace MercadoPago.Resource.Order
         public string StatementDescriptor { get; set; }
 
         /// <summary>
+        /// Wallet Connect payment method statement descriptor as returned by the Orders API.
+        /// </summary>
+        public string WalletConnectStatementDescriptor => StatementDescriptor;
+
+        /// <summary>
         /// URL where the payer can view or download the offline payment ticket (e.g., boleto, OXXO voucher).
         /// </summary>
         public string TicketUrl { get; set; }

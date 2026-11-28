@@ -1,5 +1,7 @@
 using System.Collections.Generic;
+using System.Linq;
 using System.Net.Http;
+using System.Threading.Tasks;
 using HttpMethodNet = System.Net.Http.HttpMethod;
 using MercadoPago.Client.Order;
 using MercadoPago.Config;
@@ -222,6 +224,835 @@ namespace MercadoPago.Tests.Client.Order
             Assert.Equal("custom", order.Shipment.Mode);
             Assert.Equal(73328, order.Shipment.FreeMethods[0].Id.Value);
             Assert.Equal("B", order.Shipment.Address.Apartment);
+        }
+
+        [Fact]
+        public async Task Refund_CheckoutProUserId_Mocked()
+        {
+            var bodies = new List<JObject>();
+            var keys = new List<string>();
+            var client = RefundMockClient(bodies, keys);
+            var request = new OrderRefundPaymentRequest { UserId = 1858095454L };
+
+            Assert.Equal("refund-test", client.Refund("refund-test", request, RefundOptions("pro-sync")).Id);
+            Assert.Equal("refund-test", (await client.RefundAsync("refund-test", request, RefundOptions("pro-async"))).Id);
+            Assert.Equal("refund-test", client.Refund("refund-test", new OrderRefundPaymentRequest
+            {
+                Transactions = new List<OrderRefundTransactionRequest>
+                {
+                    new OrderRefundTransactionRequest { Id = "payment-1", Amount = "10.00" }
+                }
+            }, RefundOptions("pro-legacy")).Id);
+
+            Assert.Equal(3, bodies.Count);
+            Assert.Equal(new[] { "pro-sync", "pro-async", "pro-legacy" }, keys);
+            for (int i = 0; i < 2; i++)
+            {
+                Assert.Equal(1858095454L, (long)bodies[i]["user_id"]);
+                Assert.Single(bodies[i].Properties());
+            }
+            Assert.Null(bodies[2]["user_id"]);
+            Assert.Null(bodies[2]["receiver_id"]);
+            Assert.Equal("payment-1", (string)bodies[2]["transactions"][0]["id"]);
+        }
+
+        [Fact]
+        public async Task Refund_SplitReceiverId_Mocked()
+        {
+            var bodies = new List<JObject>();
+            var keys = new List<string>();
+            var client = RefundMockClient(bodies, keys);
+            var request = new OrderRefundPaymentRequest { ReceiverId = "550e8400-e29b-41d4-a716-446655440001" };
+
+            Assert.Equal("refund-test", client.Refund("refund-test", request, RefundOptions("split-sync")).Id);
+            Assert.Equal("refund-test", (await client.RefundAsync("refund-test", request, RefundOptions("split-async"))).Id);
+            Assert.Equal("refund-test", (await client.RefundAsync("refund-test", new OrderRefundPaymentRequest
+            {
+                Transactions = new List<OrderRefundTransactionRequest>
+                {
+                    new OrderRefundTransactionRequest { Id = "payment-2", Amount = "20.00" }
+                }
+            }, RefundOptions("split-legacy"))).Id);
+
+            Assert.Equal(3, bodies.Count);
+            Assert.Equal(new[] { "split-sync", "split-async", "split-legacy" }, keys);
+            for (int i = 0; i < 2; i++)
+            {
+                Assert.Equal("550e8400-e29b-41d4-a716-446655440001", (string)bodies[i]["receiver_id"]);
+                Assert.Single(bodies[i].Properties());
+            }
+            Assert.Null(bodies[2]["receiver_id"]);
+            Assert.Null(bodies[2]["user_id"]);
+            Assert.Equal("payment-2", (string)bodies[2]["transactions"][0]["id"]);
+        }
+
+        [Fact]
+        public async Task Refund_PointQrQrCashOutAndWalletConnect_TransportPayloads()
+        {
+            var bodies = new List<JObject>();
+            var keys = new List<string>();
+            var client = RefundMockClient(bodies, keys);
+            var point = new OrderRefundPaymentRequest { UserId = 1858095454L };
+            var qr = new OrderRefundPaymentRequest
+            {
+                Transactions = new List<OrderRefundTransactionRequest>
+                {
+                    new OrderRefundTransactionRequest { Id = "qr-payment", Amount = "10.00" }
+                }
+            };
+            var cashOut = new OrderRefundPaymentRequest();
+            var wallet = new OrderRefundPaymentRequest
+            {
+                Transactions = new List<OrderRefundTransactionRequest>
+                {
+                    new OrderRefundTransactionRequest
+                    {
+                        Id = "wallet-payment", Amount = "20.00",
+                        ReceiverId = "550e8400-e29b-41d4-a716-446655440001"
+                    }
+                }
+            };
+            var variants = new[] { point, qr, cashOut, wallet };
+            var names = new[] { "point", "qr", "qr-ca", "wallet" };
+
+            for (int i = 0; i < variants.Length; i++)
+            {
+                var sync = client.Refund("refund-test", variants[i], RefundOptions(names[i] + "-sync"));
+                Assert.Equal("refund-test", sync.Id);
+                Assert.Equal("refunded", sync.Status);
+                var asyncResult = await client.RefundAsync(
+                    "refund-test", variants[i], RefundOptions(names[i] + "-async"));
+                Assert.Equal("refund-test", asyncResult.Id);
+                Assert.Equal("refunded", asyncResult.Status);
+            }
+
+            Assert.Equal(new[]
+            {
+                "point-sync", "point-async", "qr-sync", "qr-async",
+                "qr-ca-sync", "qr-ca-async", "wallet-sync", "wallet-async"
+            }, keys);
+            Assert.Equal(8, bodies.Count);
+            for (int i = 0; i < 8; i += 2)
+            {
+                Assert.True(JToken.DeepEquals(bodies[i], bodies[i + 1]));
+            }
+            Assert.Equal(1858095454L, (long)bodies[0]["user_id"]);
+            Assert.Single(bodies[0].Properties());
+            Assert.Equal("qr-payment", (string)bodies[2]["transactions"][0]["id"]);
+            Assert.Equal("10.00", (string)bodies[2]["transactions"][0]["amount"]);
+            Assert.Equal(2, ((JObject)bodies[2]["transactions"][0]).Properties().Count());
+            Assert.Single(bodies[2].Properties());
+            Assert.Empty(bodies[4].Properties());
+            Assert.Equal("wallet-payment", (string)bodies[6]["transactions"][0]["id"]);
+            Assert.Equal("20.00", (string)bodies[6]["transactions"][0]["amount"]);
+            Assert.Equal("550e8400-e29b-41d4-a716-446655440001",
+                (string)bodies[6]["transactions"][0]["receiver_id"]);
+            Assert.Equal(3, ((JObject)bodies[6]["transactions"][0]).Properties().Count());
+            Assert.Single(bodies[6].Properties());
+        }
+
+        private static RequestOptions RefundOptions(string key)
+        {
+            var options = new RequestOptions
+            {
+                AccessToken = "mock-token",
+                RetryStrategy = new DefaultRetryStrategy(0)
+            };
+            options.CustomHeaders.Add(Headers.IDEMPOTENCY_KEY, key);
+            return options;
+        }
+
+        private static OrderClient RefundMockClient(List<JObject> bodies, List<string> keys)
+        {
+            var handler = new Moq.Mock<HttpMessageHandler>();
+            Moq.Protected.ProtectedExtension.Protected(handler)
+                .Setup<Task<HttpResponseMessage>>(
+                    "SendAsync",
+                    Moq.Protected.ItExpr.IsAny<HttpRequestMessage>(),
+                    Moq.Protected.ItExpr.IsAny<System.Threading.CancellationToken>())
+                .Callback<HttpRequestMessage, System.Threading.CancellationToken>((request, token) =>
+                {
+                    Assert.Equal(HttpMethodNet.Post, request.Method);
+                    Assert.Equal(new System.Uri($"{MercadoPagoConfig.BaseUrl}/v1/orders/refund-test/refund"), request.RequestUri);
+                    keys.Add(Assert.Single(request.Headers.GetValues(Headers.IDEMPOTENCY_KEY)));
+                    bodies.Add(JObject.Parse(request.Content.ReadAsStringAsync().GetAwaiter().GetResult()));
+                })
+                .ReturnsAsync(() => new HttpResponseMessage(System.Net.HttpStatusCode.Created)
+                {
+                    Content = new StringContent("{\"id\":\"refund-test\",\"status\":\"refunded\"}")
+                });
+            return new OrderClient(new DefaultHttpClient(new HttpClient(handler.Object)), new DefaultSerializer());
+        }
+
+        [Fact]
+        public void CreateEvent_Empty204_SendsStatusAndPerCallHeader()
+        {
+            var calls = new List<JObject>();
+            var headers = new List<string>();
+            var client = EventMockClient((request, token) =>
+            {
+                Assert.Equal(HttpMethodNet.Post, request.Method);
+                Assert.Equal(new System.Uri($"{MercadoPagoConfig.BaseUrl}/v1/orders/event-test/events"), request.RequestUri);
+                headers.Add(Assert.Single(request.Headers.GetValues(Headers.IDEMPOTENCY_KEY)));
+                calls.Add(JObject.Parse(request.Content.ReadAsStringAsync().GetAwaiter().GetResult()));
+            });
+
+            client.CreateEvent("event-test", new OrderEventRequest
+            {
+                Status = "processed",
+                PaymentMethodId = "visa",
+                PaymentMethodType = "credit_card",
+                StatusDetail = "accredited"
+            }, RefundOptions("event-sync"));
+
+            Assert.Equal("event-sync", Assert.Single(headers));
+            var body = Assert.Single(calls);
+            Assert.Equal("processed", (string)body["status"]);
+            Assert.Equal("visa", (string)body["payment_method_id"]);
+            Assert.Equal("credit_card", (string)body["payment_method_type"]);
+            Assert.Equal("accredited", (string)body["status_detail"]);
+            Assert.Equal(4, body.Properties().Count());
+        }
+
+        [Fact]
+        public async Task CreateEventAsync_Empty204_ForwardsCancellationAndOptions()
+        {
+            var calls = new List<JObject>();
+            var headers = new List<string>();
+            var tokens = new List<System.Threading.CancellationToken>();
+            var client = EventMockClient((request, token) =>
+            {
+                Assert.Equal(HttpMethodNet.Post, request.Method);
+                Assert.Equal(new System.Uri($"{MercadoPagoConfig.BaseUrl}/v1/orders/event-test/events"), request.RequestUri);
+                headers.Add(Assert.Single(request.Headers.GetValues(Headers.IDEMPOTENCY_KEY)));
+                calls.Add(JObject.Parse(request.Content.ReadAsStringAsync().GetAwaiter().GetResult()));
+                tokens.Add(token);
+            });
+            using (var cancellation = new System.Threading.CancellationTokenSource())
+            {
+                await client.CreateEventAsync("event-test", new OrderEventRequest
+                {
+                    Status = "failed",
+                    PaymentMethodId = "master",
+                    PaymentMethodType = "debit_card",
+                    StatusDetail = "high_risk"
+                }, RefundOptions("event-async"), cancellation.Token);
+                Assert.Equal(cancellation.Token, Assert.Single(tokens));
+            }
+
+            Assert.Equal("event-async", Assert.Single(headers));
+            var body = Assert.Single(calls);
+            Assert.Equal("failed", (string)body["status"]);
+            Assert.Equal("master", (string)body["payment_method_id"]);
+            Assert.Equal("debit_card", (string)body["payment_method_type"]);
+            Assert.Equal("high_risk", (string)body["status_detail"]);
+            Assert.Equal(4, body.Properties().Count());
+        }
+
+        [Fact]
+        public void CreateEvent_NullRequests_NeverReachTransport()
+        {
+            var handler = new Moq.Mock<HttpMessageHandler>(Moq.MockBehavior.Strict);
+            var client = new OrderClient(new DefaultHttpClient(new HttpClient(handler.Object)), new DefaultSerializer());
+            Assert.Throws<System.ArgumentNullException>(() => client.CreateEvent("event-test", null, RefundOptions("null-sync")));
+            Assert.Throws<System.ArgumentNullException>(() => client.CreateEventAsync("event-test", null, RefundOptions("null-async")));
+            handler.Protected().Verify("SendAsync", Moq.Times.Never(),
+                Moq.Protected.ItExpr.IsAny<HttpRequestMessage>(),
+                Moq.Protected.ItExpr.IsAny<System.Threading.CancellationToken>());
+        }
+
+        [Fact]
+        public async Task CreateEventAsync_ApiFailure_PreservesStatus()
+        {
+            var calls = new List<JObject>();
+            var client = EventMockClient((request, token) =>
+            {
+                Assert.Equal(HttpMethodNet.Post, request.Method);
+                Assert.Equal(new System.Uri($"{MercadoPagoConfig.BaseUrl}/v1/orders/event-test/events"), request.RequestUri);
+                calls.Add(JObject.Parse(request.Content.ReadAsStringAsync().GetAwaiter().GetResult()));
+            }, System.Net.HttpStatusCode.BadRequest);
+
+            var error = await Assert.ThrowsAsync<MercadoPago.Error.MercadoPagoApiException>(() =>
+                client.CreateEventAsync("event-test", new OrderEventRequest { Status = "expired" }, RefundOptions("event-error")));
+            Assert.Equal(400, error.ApiResponse.StatusCode);
+            Assert.Equal("expired", (string)Assert.Single(calls)["status"]);
+        }
+
+        private static OrderClient EventMockClient(
+            System.Action<HttpRequestMessage, System.Threading.CancellationToken> capture,
+            System.Net.HttpStatusCode status = System.Net.HttpStatusCode.NoContent)
+        {
+            var handler = new Moq.Mock<HttpMessageHandler>();
+            Moq.Protected.ProtectedExtension.Protected(handler)
+                .Setup<Task<HttpResponseMessage>>(
+                    "SendAsync",
+                    Moq.Protected.ItExpr.IsAny<HttpRequestMessage>(),
+                    Moq.Protected.ItExpr.IsAny<System.Threading.CancellationToken>())
+                .Callback<HttpRequestMessage, System.Threading.CancellationToken>((request, token) => capture(request, token))
+                .ReturnsAsync(() => new HttpResponseMessage(status) { Content = new StringContent(string.Empty) });
+            return new OrderClient(new DefaultHttpClient(new HttpClient(handler.Object)), new DefaultSerializer());
+        }
+
+        [Fact]
+        public async Task Create_QrAndQrCashOut_TransportJson_SyncAndAsync()
+        {
+            var bodies = new List<JObject>();
+            var keys = new List<string>();
+            var handler = new Moq.Mock<HttpMessageHandler>();
+            handler.Protected()
+                .Setup<Task<HttpResponseMessage>>(
+                    "SendAsync",
+                    Moq.Protected.ItExpr.IsAny<HttpRequestMessage>(),
+                    Moq.Protected.ItExpr.IsAny<System.Threading.CancellationToken>())
+                .Callback<HttpRequestMessage, System.Threading.CancellationToken>((message, token) =>
+                {
+                    Assert.Equal(HttpMethodNet.Post, message.Method);
+                    Assert.Equal(new System.Uri($"{MercadoPagoConfig.BaseUrl}/v1/orders"), message.RequestUri);
+                    keys.Add(Assert.Single(message.Headers.GetValues(Headers.IDEMPOTENCY_KEY)));
+                    var raw = message.Content.ReadAsStringAsync().GetAwaiter().GetResult();
+                    using (var reader = new Newtonsoft.Json.JsonTextReader(new System.IO.StringReader(raw)))
+                    {
+                        reader.DateParseHandling = Newtonsoft.Json.DateParseHandling.None;
+                        bodies.Add(JObject.Load(reader, new Newtonsoft.Json.Linq.JsonLoadSettings
+                        {
+                            DuplicatePropertyNameHandling = Newtonsoft.Json.Linq.DuplicatePropertyNameHandling.Error
+                        }));
+                    }
+                })
+                .ReturnsAsync(() => new HttpResponseMessage(System.Net.HttpStatusCode.Created)
+                {
+                    Content = new StringContent("{\"id\":\"qr-created\",\"type\":\"qr\"}")
+                });
+            var client = new OrderClient(new DefaultHttpClient(new HttpClient(handler.Object)), new DefaultSerializer());
+            var qr = new OrderCreateRequest
+            {
+                Type = "qr", TotalAmount = "100.00", ExternalReference = "qr-test",
+                Config = new OrderConfigRequest { Qr = new OrderQrConfigRequest { ExternalPosId = "POS-1", Mode = "dynamic" } },
+                Discounts = new OrderDiscountsRequest
+                {
+                    PaymentMethods = new List<OrderDiscountPaymentMethodRequest>
+                    {
+                        new OrderDiscountPaymentMethodRequest { Type = "account_money", NewTotalAmount = "90.00" }
+                    }
+                },
+                Transactions = new OrderTransactionRequest
+                {
+                    Payments = new List<OrderPaymentRequest> { new OrderPaymentRequest { Amount = "100.00" } }
+                }
+            };
+            var cashOut = new OrderCreateRequest
+            {
+                Type = "qr", TotalAmount = "150.00", ExternalReference = "cash-out-test",
+                Config = new OrderConfigRequest { Qr = new OrderQrConfigRequest { ExternalPosId = "POS-2", Mode = "hybrid" } },
+                Discounts = new OrderDiscountsRequest
+                {
+                    PaymentMethods = new List<OrderDiscountPaymentMethodRequest>
+                    {
+                        new OrderDiscountPaymentMethodRequest { Type = "debit_card", NewTotalAmount = "140.00" }
+                    }
+                },
+                Transactions = new OrderTransactionRequest
+                {
+                    Payments = new List<OrderPaymentRequest> { new OrderPaymentRequest { Amount = "100.00" } },
+                    CashOuts = new List<OrderCashOutRequest>
+                    {
+                        new OrderCashOutRequest
+                        {
+                            Amount = "50.00",
+                            AdditionalInfo = new OrderCashOutAdditionalInfoRequest
+                            {
+                                AgencyType = "AGTEC", BankServiceCode = "abc123", ExternalCashierId = 123445,
+                                FixedAmount = true
+                            }
+                        }
+                    }
+                }
+            };
+            var online = new OrderCreateRequest
+            {
+                Type = "online", TotalAmount = "10.00", ExternalReference = "legacy-test",
+                Transactions = new OrderTransactionRequest
+                {
+                    Payments = new List<OrderPaymentRequest> { new OrderPaymentRequest { Amount = "10.00" } }
+                }
+            };
+
+            Assert.Equal("qr-created", client.Create(qr, RefundOptions("qr-sync")).Id);
+            Assert.Equal("qr-created", (await client.CreateAsync(qr, RefundOptions("qr-async"))).Id);
+            Assert.Equal("qr-created", client.Create(cashOut, RefundOptions("cash-sync")).Id);
+            Assert.Equal("qr-created", (await client.CreateAsync(cashOut, RefundOptions("cash-async"))).Id);
+            Assert.Equal("qr-created", client.Create(online, RefundOptions("legacy-sync")).Id);
+            Assert.Equal("qr-created", (await client.CreateAsync(online, RefundOptions("legacy-async"))).Id);
+            Assert.Equal(new[] { "qr-sync", "qr-async", "cash-sync", "cash-async", "legacy-sync", "legacy-async" }, keys);
+            Assert.Equal(6, bodies.Count);
+            for (int i = 0; i < 4; i++)
+            {
+                Assert.Equal("qr", (string)bodies[i]["type"]);
+                Assert.Equal(i < 2 ? "POS-1" : "POS-2", (string)bodies[i]["config"]["qr"]["external_pos_id"]);
+                Assert.Equal(i < 2 ? "dynamic" : "hybrid", (string)bodies[i]["config"]["qr"]["mode"]);
+                var discounts = Assert.IsType<JArray>(bodies[i]["discounts"]["payment_methods"]);
+                var discount = Assert.IsType<JObject>(Assert.Single(discounts));
+                Assert.Equal(i < 2 ? "account_money" : "debit_card", (string)discount["type"]);
+                Assert.Equal(i < 2 ? "90.00" : "140.00", (string)discount["new_total_amount"]);
+                Assert.Equal(2, discount.Properties().Count());
+                Assert.Equal("100.00", (string)bodies[i]["transactions"]["payments"][0]["amount"]);
+            }
+            for (int i = 0; i < 2; i++)
+            {
+                Assert.Null(bodies[i]["transactions"]["cash_outs"]);
+            }
+            for (int i = 2; i < 4; i++)
+            {
+                var transactions = Assert.IsType<JObject>(bodies[i]["transactions"]);
+                Assert.Single(transactions.Properties().Where(property => property.Name == "cash_outs"));
+                var cashOuts = Assert.IsType<JArray>(transactions["cash_outs"]);
+                var item = Assert.IsType<JObject>(Assert.Single(cashOuts));
+                Assert.Equal("50.00", (string)item["amount"]);
+                Assert.Equal(2, item.Properties().Count());
+                Assert.Equal("AGTEC", (string)item["additional_info"]["agency_type"]);
+                Assert.Equal("abc123", (string)item["additional_info"]["bank_service_code"]);
+                Assert.Equal(123445L, (long)item["additional_info"]["external_cashier_id"]);
+                Assert.True((bool)item["additional_info"]["fixed_amount"]);
+                Assert.Equal(4, ((JObject)item["additional_info"]).Properties().Count());
+            }
+            for (int i = 4; i < 6; i++)
+            {
+                Assert.Equal("online", (string)bodies[i]["type"]);
+                Assert.Null(bodies[i]["config"]);
+                Assert.Null(bodies[i]["discounts"]);
+                Assert.Null(bodies[i]["transactions"]["cash_outs"]);
+                Assert.Equal("10.00", (string)bodies[i]["transactions"]["payments"][0]["amount"]);
+            }
+        }
+
+        [Fact]
+        public void Deserialize_QrGetOrderResponse_MapsQrConfigAndPayment()
+        {
+            const string response = @"{
+                ""id"": ""qr-order"", ""type"": ""qr"", ""status"": ""processed"",
+                ""config"": { ""qr"": { ""external_pos_id"": ""POS-1"", ""mode"": ""dynamic"" } },
+                ""transactions"": { ""payments"": [{
+                    ""id"": ""qr-payment"", ""reference_id"": ""qr-ref"",
+                    ""status"": ""processed"", ""status_detail"": ""accredited"",
+                    ""amount"": ""100.00"", ""paid_amount"": ""90.00""
+                }] }
+            }";
+
+            var order = new DefaultSerializer().DeserializeFromJson<MercadoPago.Resource.Order.Order>(response);
+
+            Assert.Equal("qr-order", order.Id);
+            Assert.Equal("qr", order.Type);
+            Assert.Equal("processed", order.Status);
+            Assert.Equal("POS-1", order.Config.Qr.ExternalPosId);
+            Assert.Equal("dynamic", order.Config.Qr.Mode);
+            var payment = Assert.Single(order.Transactions.Payments);
+            Assert.Equal("qr-payment", payment.Id);
+            Assert.Equal("qr-ref", payment.ReferenceId);
+            Assert.Equal("processed", payment.Status);
+            Assert.Equal("accredited", payment.StatusDetail);
+            Assert.Equal("100.00", payment.Amount);
+            Assert.Equal("90.00", payment.PaidAmount);
+        }
+
+        [Fact]
+        public void Deserialize_QrCashOutGetOrderResponse_MapsQrConfigAndPayment()
+        {
+            const string response = @"{
+                ""id"": ""qr-cash-out-order"", ""type"": ""qr"", ""status"": ""processed"",
+                ""config"": { ""qr"": { ""external_pos_id"": ""POS-2"", ""mode"": ""hybrid"" } },
+                ""transactions"": { ""payments"": [{
+                    ""id"": ""cash-out-payment"", ""reference_id"": ""cash-out-ref"",
+                    ""status"": ""processed"", ""status_detail"": ""accredited"",
+                    ""amount"": ""150.00"", ""paid_amount"": ""140.00""
+                }] }
+            }";
+
+            var order = new DefaultSerializer().DeserializeFromJson<MercadoPago.Resource.Order.Order>(response);
+
+            Assert.Equal("qr-cash-out-order", order.Id);
+            Assert.Equal("qr", order.Type);
+            Assert.Equal("processed", order.Status);
+            Assert.Equal("POS-2", order.Config.Qr.ExternalPosId);
+            Assert.Equal("hybrid", order.Config.Qr.Mode);
+            var payment = Assert.Single(order.Transactions.Payments);
+            Assert.Equal("cash-out-payment", payment.Id);
+            Assert.Equal("cash-out-ref", payment.ReferenceId);
+            Assert.Equal("processed", payment.Status);
+            Assert.Equal("accredited", payment.StatusDetail);
+            Assert.Equal("150.00", payment.Amount);
+            Assert.Equal("140.00", payment.PaidAmount);
+        }
+
+        [Fact]
+        public async Task Get_QrAndQrCashOut_DeserializesResponseThroughTransport()
+        {
+            var routes = new List<System.Uri>();
+            var handler = new Moq.Mock<HttpMessageHandler>();
+            handler.Protected()
+                .Setup<Task<HttpResponseMessage>>(
+                    "SendAsync",
+                    Moq.Protected.ItExpr.IsAny<HttpRequestMessage>(),
+                    Moq.Protected.ItExpr.IsAny<System.Threading.CancellationToken>())
+                .Callback<HttpRequestMessage, System.Threading.CancellationToken>((message, token) =>
+                {
+                    Assert.Equal(HttpMethodNet.Get, message.Method);
+                    Assert.Null(message.Content);
+                    routes.Add(message.RequestUri);
+                })
+                .ReturnsAsync(() => new HttpResponseMessage(System.Net.HttpStatusCode.OK)
+                {
+                    Content = new StringContent(@"{
+                        ""id"": ""qr-get"", ""type"": ""qr"", ""status"": ""processed"",
+                        ""config"": { ""qr"": { ""external_pos_id"": ""POS-3"", ""mode"": ""dynamic"" } },
+                        ""transactions"": { ""payments"": [{
+                            ""id"": ""payment-get"", ""status"": ""processed"",
+                            ""amount"": ""20.00"", ""paid_amount"": ""20.00""
+                        }] }
+                    }")
+                });
+            var client = new OrderClient(new DefaultHttpClient(new HttpClient(handler.Object)), new DefaultSerializer());
+
+            var qr = client.Get("qr-one", RefundOptions("qr-get-sync"));
+            var qrCashOut = await client.GetAsync("qr-ca-one", RefundOptions("qr-get-async"));
+
+            Assert.Equal(new[]
+            {
+                new System.Uri($"{MercadoPagoConfig.BaseUrl}/v1/orders/qr-one"),
+                new System.Uri($"{MercadoPagoConfig.BaseUrl}/v1/orders/qr-ca-one")
+            }, routes);
+            foreach (var order in new[] { qr, qrCashOut })
+            {
+                Assert.Equal("qr-get", order.Id);
+                Assert.Equal("qr", order.Type);
+                Assert.Equal("processed", order.Status);
+                Assert.Equal("POS-3", order.Config.Qr.ExternalPosId);
+                Assert.Equal("dynamic", order.Config.Qr.Mode);
+                var payment = Assert.Single(order.Transactions.Payments);
+                Assert.Equal("payment-get", payment.Id);
+                Assert.Equal("processed", payment.Status);
+                Assert.Equal("20.00", payment.Amount);
+                Assert.Equal("20.00", payment.PaidAmount);
+            }
+        }
+
+        [Fact]
+        public void Deserialize_QrGetOrderResponse_MapsPaymentMethodIdIndependentlyOfRequest()
+        {
+            const string response = @"{
+                ""id"": ""qr-response-only"", ""type"": ""qr"", ""total_amount"": ""25.00"",
+                ""config"": { ""qr"": { ""external_pos_id"": ""QR-POS"", ""mode"": ""dynamic"" } },
+                ""transactions"": { ""payments"": [{
+                    ""id"": ""qr-payment-response"", ""amount"": ""25.00"",
+                    ""payment_method_id"": ""account_money"", ""paid_amount"": ""23.00""
+                }] }
+            }";
+
+            var order = new DefaultSerializer().DeserializeFromJson<MercadoPago.Resource.Order.Order>(response);
+
+            Assert.Equal("qr-response-only", order.Id);
+            Assert.Equal("qr", order.Type);
+            Assert.Equal("25.00", order.TotalAmount);
+            Assert.Equal("QR-POS", order.Config.Qr.ExternalPosId);
+            Assert.Equal("dynamic", order.Config.Qr.Mode);
+            var payment = Assert.Single(order.Transactions.Payments);
+            Assert.Equal("qr-payment-response", payment.Id);
+            Assert.Equal("25.00", payment.Amount);
+            Assert.Equal("23.00", payment.PaidAmount);
+            Assert.Equal("account_money", payment.PaymentMethodId);
+        }
+
+        [Fact]
+        public void Deserialize_QrCashOutGetOrderResponse_MapsPaymentMethodIdIndependentlyOfRequest()
+        {
+            const string response = @"{
+                ""id"": ""qr-ca-response-only"", ""type"": ""qr"", ""total_amount"": ""75.00"",
+                ""config"": { ""qr"": { ""external_pos_id"": ""CA-POS"", ""mode"": ""hybrid"" } },
+                ""transactions"": { ""payments"": [{
+                    ""id"": ""ca-payment-response"", ""amount"": ""50.00"",
+                    ""payment_method_id"": ""debit_card"", ""paid_amount"": ""48.00""
+                }] }
+            }";
+
+            var order = new DefaultSerializer().DeserializeFromJson<MercadoPago.Resource.Order.Order>(response);
+
+            Assert.Equal("qr-ca-response-only", order.Id);
+            Assert.Equal("qr", order.Type);
+            Assert.Equal("75.00", order.TotalAmount);
+            Assert.Equal("CA-POS", order.Config.Qr.ExternalPosId);
+            Assert.Equal("hybrid", order.Config.Qr.Mode);
+            var payment = Assert.Single(order.Transactions.Payments);
+            Assert.Equal("ca-payment-response", payment.Id);
+            Assert.Equal("50.00", payment.Amount);
+            Assert.Equal("48.00", payment.PaidAmount);
+            Assert.Equal("debit_card", payment.PaymentMethodId);
+        }
+
+        [Fact]
+        public async Task WalletConnect_CreateAndCreateAsync_StatementDescriptorInPaymentMethod()
+        {
+            var bodies = new List<JObject>();
+            var headers = new List<string>();
+            var handler = new Moq.Mock<HttpMessageHandler>();
+            handler.Protected()
+                .Setup<Task<HttpResponseMessage>>(
+                    "SendAsync",
+                    Moq.Protected.ItExpr.IsAny<HttpRequestMessage>(),
+                    Moq.Protected.ItExpr.IsAny<System.Threading.CancellationToken>())
+                .Callback<HttpRequestMessage, System.Threading.CancellationToken>((message, token) =>
+                {
+                    Assert.Equal(HttpMethodNet.Post, message.Method);
+                    Assert.Equal(new System.Uri($"{MercadoPagoConfig.BaseUrl}/v1/orders"), message.RequestUri);
+                    headers.Add(Assert.Single(message.Headers.GetValues(Headers.IDEMPOTENCY_KEY)));
+                    bodies.Add(JObject.Parse(message.Content.ReadAsStringAsync().GetAwaiter().GetResult()));
+                })
+                .ReturnsAsync(() => new HttpResponseMessage(System.Net.HttpStatusCode.Created)
+                {
+                    Content = new StringContent("{\"id\":\"wallet-created\",\"type\":\"online\"}")
+                });
+            var client = new OrderClient(new DefaultHttpClient(new HttpClient(handler.Object)), new DefaultSerializer());
+            var request = new OrderCreateRequest
+            {
+                Type = "online", TotalAmount = "100.00", ExternalReference = "wallet-test",
+                Transactions = new OrderTransactionRequest
+                {
+                    Payments = new List<OrderPaymentRequest>
+                    {
+                        new OrderPaymentRequest
+                        {
+                            Amount = "100.00",
+                            PaymentMethod = new OrderPaymentMethodRequest
+                            {
+                                Id = "wallet", Type = "wallet",
+                                Token = "123abc123abc123abc123abc123abc12",
+                                StatementDescriptor = "My Store"
+                            }
+                        }
+                    }
+                }
+            };
+
+            Assert.Equal("wallet-created", client.Create(request, RefundOptions("wallet-create-sync")).Id);
+            Assert.Equal("wallet-created", (await client.CreateAsync(request, RefundOptions("wallet-create-async"))).Id);
+            Assert.Equal(new[] { "wallet-create-sync", "wallet-create-async" }, headers);
+            Assert.Equal(2, bodies.Count);
+            foreach (var body in bodies)
+            {
+                Assert.Equal("online", (string)body["type"]);
+                Assert.Equal("100.00", (string)body["total_amount"]);
+                Assert.Null(body["config"]);
+                var payment = Assert.IsType<JObject>(Assert.Single((JArray)body["transactions"]["payments"]));
+                Assert.Equal("100.00", (string)payment["amount"]);
+                var method = Assert.IsType<JObject>(payment["payment_method"]);
+                Assert.Equal("wallet", (string)method["id"]);
+                Assert.Equal("wallet", (string)method["type"]);
+                Assert.Equal("123abc123abc123abc123abc123abc12", (string)method["token"]);
+                Assert.Equal("My Store", (string)method["statement_descriptor"]);
+            }
+        }
+
+        [Fact]
+        public async Task WalletConnect_GetAndGetAsync_MapsPaymentMethodStatementDescriptor()
+        {
+            var routes = new List<System.Uri>();
+            var handler = new Moq.Mock<HttpMessageHandler>();
+            handler.Protected()
+                .Setup<Task<HttpResponseMessage>>(
+                    "SendAsync",
+                    Moq.Protected.ItExpr.IsAny<HttpRequestMessage>(),
+                    Moq.Protected.ItExpr.IsAny<System.Threading.CancellationToken>())
+                .Callback<HttpRequestMessage, System.Threading.CancellationToken>((message, token) =>
+                {
+                    Assert.Equal(HttpMethodNet.Get, message.Method);
+                    Assert.Null(message.Content);
+                    routes.Add(message.RequestUri);
+                })
+                .ReturnsAsync(() => new HttpResponseMessage(System.Net.HttpStatusCode.OK)
+                {
+                    Content = new StringContent(@"{
+                        ""id"": ""wallet-get"", ""type"": ""online"", ""status"": ""processed"",
+                        ""transactions"": { ""payments"": [{
+                            ""id"": ""wallet-payment"", ""amount"": ""100.00"",
+                            ""payment_method"": {
+                                ""id"": ""wallet"", ""type"": ""wallet"",
+                                ""installments"": 1, ""statement_descriptor"": ""Descriptor""
+                            }
+                        }] }
+                    }")
+                });
+            var client = new OrderClient(new DefaultHttpClient(new HttpClient(handler.Object)), new DefaultSerializer());
+
+            var sync = client.Get("wallet-one", RefundOptions("wallet-get-sync"));
+            var asyncResult = await client.GetAsync("wallet-two", RefundOptions("wallet-get-async"));
+            Assert.Equal(new[]
+            {
+                new System.Uri($"{MercadoPagoConfig.BaseUrl}/v1/orders/wallet-one"),
+                new System.Uri($"{MercadoPagoConfig.BaseUrl}/v1/orders/wallet-two")
+            }, routes);
+            foreach (var order in new[] { sync, asyncResult })
+            {
+                Assert.Equal("wallet-get", order.Id);
+                Assert.Equal("processed", order.Status);
+                var method = Assert.Single(order.Transactions.Payments).PaymentMethod;
+                Assert.Equal("wallet", method.Id);
+                Assert.Equal("wallet", method.Type);
+                Assert.Equal(1, method.Installments);
+                Assert.Equal("Descriptor", method.StatementDescriptor);
+            }
+        }
+
+        [Fact]
+        public async Task WalletConnect_TransportSeparatesCreateAndGetPaymentMethodContracts()
+        {
+            var requests = new List<JObject>();
+            var routes = new List<System.Uri>();
+            var keys = new List<string>();
+            var handler = new Moq.Mock<HttpMessageHandler>();
+            handler.Protected()
+                .Setup<Task<HttpResponseMessage>>(
+                    "SendAsync",
+                    Moq.Protected.ItExpr.IsAny<HttpRequestMessage>(),
+                    Moq.Protected.ItExpr.IsAny<System.Threading.CancellationToken>())
+                .Callback<HttpRequestMessage, System.Threading.CancellationToken>((message, token) =>
+                {
+                    routes.Add(message.RequestUri);
+                    if (message.Method == HttpMethodNet.Post)
+                    {
+                        keys.Add(Assert.Single(message.Headers.GetValues(Headers.IDEMPOTENCY_KEY)));
+                        requests.Add(JObject.Parse(message.Content.ReadAsStringAsync().GetAwaiter().GetResult()));
+                    }
+                    else
+                    {
+                        Assert.Equal(HttpMethodNet.Get, message.Method);
+                        Assert.Null(message.Content);
+                    }
+                })
+                .ReturnsAsync(() => new HttpResponseMessage(System.Net.HttpStatusCode.OK)
+                {
+                    Content = new StringContent(@"{
+                        ""id"": ""wallet-order"", ""type"": ""online"",
+                        ""transactions"": { ""payments"": [{
+                            ""id"": ""wallet-payment"", ""amount"": ""20.00"",
+                            ""payment_method"": { ""id"": ""wallet"", ""type"": ""wallet"",
+                                ""installments"": 1, ""statement_descriptor"": ""GET Descriptor"" }
+                        }] }
+                    }")
+                });
+            var client = new OrderClient(new DefaultHttpClient(new HttpClient(handler.Object)), new DefaultSerializer());
+            var create = new OrderCreateRequest
+            {
+                Type = "online", TotalAmount = "20.00", ExternalReference = "wallet-separate",
+                Transactions = new OrderTransactionRequest
+                {
+                    Payments = new List<OrderPaymentRequest>
+                    {
+                        new OrderPaymentRequest
+                        {
+                            Amount = "20.00",
+                            PaymentMethod = new OrderPaymentMethodRequest
+                            {
+                                Id = "wallet", Type = "wallet", Token = "123abc123abc123abc123abc123abc12",
+                                StatementDescriptor = "POST Descriptor"
+                            }
+                        }
+                    }
+                }
+            };
+
+            Assert.Equal("wallet-order", client.Create(create, RefundOptions("wallet-post-sync")).Id);
+            Assert.Equal("wallet-order", (await client.CreateAsync(create, RefundOptions("wallet-post-async"))).Id);
+            var found = client.Get("wallet-one", RefundOptions("wallet-get-sync"));
+            var foundAsync = await client.GetAsync("wallet-two", RefundOptions("wallet-get-async"));
+
+            Assert.Equal(new[]
+            {
+                new System.Uri($"{MercadoPagoConfig.BaseUrl}/v1/orders"),
+                new System.Uri($"{MercadoPagoConfig.BaseUrl}/v1/orders"),
+                new System.Uri($"{MercadoPagoConfig.BaseUrl}/v1/orders/wallet-one"),
+                new System.Uri($"{MercadoPagoConfig.BaseUrl}/v1/orders/wallet-two")
+            }, routes);
+            Assert.Equal(new[] { "wallet-post-sync", "wallet-post-async" }, keys);
+            Assert.Equal(2, requests.Count);
+            foreach (var body in requests)
+            {
+                Assert.Null(body["config"]);
+                Assert.Equal("online", (string)body["type"]);
+                Assert.Equal("20.00", (string)body["total_amount"]);
+                var payment = Assert.Single((JArray)body["transactions"]["payments"]);
+                Assert.Equal("20.00", (string)payment["amount"]);
+                Assert.Equal("wallet", (string)payment["payment_method"]["id"]);
+                Assert.Equal("wallet", (string)payment["payment_method"]["type"]);
+                Assert.Equal("123abc123abc123abc123abc123abc12", (string)payment["payment_method"]["token"]);
+                Assert.Equal("POST Descriptor", (string)payment["payment_method"]["statement_descriptor"]);
+            }
+            foreach (var order in new[] { found, foundAsync })
+            {
+                Assert.Equal("wallet-order", order.Id);
+                var method = Assert.Single(order.Transactions.Payments).PaymentMethod;
+                Assert.Equal("wallet", method.Id);
+                Assert.Equal("wallet", method.Type);
+                Assert.Equal(1, method.Installments);
+                Assert.Equal("GET Descriptor", method.StatementDescriptor);
+            }
+        }
+
+        [Fact]
+        public async Task WalletConnect_OptionalStatementDescriptor_DoesNotChangeExistingPaymentMethodJson()
+        {
+            var bodies = new List<JObject>();
+            var keys = new List<string>();
+            var handler = new Moq.Mock<HttpMessageHandler>();
+            handler.Protected()
+                .Setup<Task<HttpResponseMessage>>(
+                    "SendAsync",
+                    Moq.Protected.ItExpr.IsAny<HttpRequestMessage>(),
+                    Moq.Protected.ItExpr.IsAny<System.Threading.CancellationToken>())
+                .Callback<HttpRequestMessage, System.Threading.CancellationToken>((message, token) =>
+                {
+                    Assert.Equal(HttpMethodNet.Post, message.Method);
+                    Assert.Equal(new System.Uri($"{MercadoPagoConfig.BaseUrl}/v1/orders"), message.RequestUri);
+                    keys.Add(Assert.Single(message.Headers.GetValues(Headers.IDEMPOTENCY_KEY)));
+                    bodies.Add(JObject.Parse(message.Content.ReadAsStringAsync().GetAwaiter().GetResult()));
+                })
+                .ReturnsAsync(() => new HttpResponseMessage(System.Net.HttpStatusCode.Created)
+                {
+                    Content = new StringContent("{\"id\":\"wallet-optional\",\"type\":\"online\"}")
+                });
+            var client = new OrderClient(new DefaultHttpClient(new HttpClient(handler.Object)), new DefaultSerializer());
+            var request = new OrderCreateRequest
+            {
+                Type = "online", TotalAmount = "25.00", ExternalReference = "wallet-optional",
+                Transactions = new OrderTransactionRequest
+                {
+                    Payments = new List<OrderPaymentRequest>
+                    {
+                        new OrderPaymentRequest
+                        {
+                            Amount = "25.00",
+                            PaymentMethod = new OrderPaymentMethodRequest
+                            {
+                                Id = "wallet", Type = "wallet", Token = "123abc123abc123abc123abc123abc12"
+                            }
+                        }
+                    }
+                }
+            };
+
+            Assert.Equal("wallet-optional", client.Create(request, RefundOptions("wallet-optional-sync")).Id);
+            Assert.Equal("wallet-optional", (await client.CreateAsync(request, RefundOptions("wallet-optional-async"))).Id);
+            Assert.Equal(new[] { "wallet-optional-sync", "wallet-optional-async" }, keys);
+            Assert.Equal(2, bodies.Count);
+            foreach (var body in bodies)
+            {
+                Assert.Equal("online", (string)body["type"]);
+                Assert.Null(body["config"]);
+                var payment = Assert.Single((JArray)body["transactions"]["payments"]);
+                Assert.Equal("25.00", (string)payment["amount"]);
+                var method = Assert.IsType<JObject>(payment["payment_method"]);
+                Assert.Equal("wallet", (string)method["id"]);
+                Assert.Equal("wallet", (string)method["type"]);
+                Assert.Equal("123abc123abc123abc123abc123abc12", (string)method["token"]);
+                Assert.Null(method["statement_descriptor"]);
+            }
         }
 
         [Fact(Skip = "Not running in CI.")]
