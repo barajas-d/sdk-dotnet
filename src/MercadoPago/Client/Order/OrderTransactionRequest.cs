@@ -20,6 +20,42 @@ namespace MercadoPago.Client.Order
         /// </summary>
         /// <seealso cref="OrderPaymentRequest"/>
         public IList<OrderPaymentRequest> Payments { get; set; }
+
+        /// <summary>
+        /// Cash-out transactions included when creating a QR cash-out order.
+        /// </summary>
+        [Newtonsoft.Json.JsonProperty("cash_outs")]
+        public IList<OrderCashOutRequest> CashOuts { get; set; }
+    }
+
+    /// <summary>
+    /// Cash-out transaction supplied when creating a QR cash-out order.
+    /// </summary>
+    public class OrderCashOutRequest
+    {
+        /// <summary>
+        /// Cash-out amount expressed as a decimal string.
+        /// </summary>
+        public string Amount { get; set; }
+
+        /// <summary>
+        /// Additional cash-out information.
+        /// </summary>
+        public OrderCashOutAdditionalInfoRequest AdditionalInfo { get; set; }
+    }
+
+    /// <summary>
+    /// Additional details for a QR cash-out transaction.
+    /// </summary>
+    public class OrderCashOutAdditionalInfoRequest
+    {
+        public string AgencyType { get; set; }
+
+        public string BankServiceCode { get; set; }
+
+        public long? ExternalCashierId { get; set; }
+
+        public bool? FixedAmount { get; set; }
     }
 
 }

@@ -29,5 +29,27 @@ namespace MercadoPago.Resource.Order
         /// </summary>
         /// <seealso cref="OrderPaymentMethodConfig"/>
         public OrderPaymentMethodConfig PaymentMethod { get; set; }
+
+        /// <summary>
+        /// QR Code configuration returned with a QR order.
+        /// </summary>
+        [Newtonsoft.Json.JsonProperty("qr")]
+        public OrderQrConfig Qr { get; set; }
+    }
+
+    /// <summary>
+    /// QR Code point-of-sale configuration returned by the Orders API.
+    /// </summary>
+    public class OrderQrConfig
+    {
+        /// <summary>
+        /// External identifier of the point of sale.
+        /// </summary>
+        public string ExternalPosId { get; set; }
+
+        /// <summary>
+        /// QR Code mode associated with the order.
+        /// </summary>
+        public string Mode { get; set; }
     }
 }

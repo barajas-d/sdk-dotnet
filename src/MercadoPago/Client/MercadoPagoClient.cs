@@ -273,6 +273,46 @@
             return ParseResponse<TResponse>(response);
         }
 
+        /// <summary>
+        /// Sends a request whose successful response has no JSON body, such as a 204 status event.
+        /// </summary>
+        protected async Task SendWithoutResponseBodyAsync(
+            string path,
+            HttpMethod httpMethod,
+            object request,
+            RequestOptions requestOptions = null,
+            CancellationToken cancellationToken = default)
+        {
+            MercadoPagoResponse response = await SendRawResponseAsync(
+                path, httpMethod, request, requestOptions, cancellationToken).ConfigureAwait(false);
+
+            if (response.StatusCode > 299)
+            {
+                throw BuildApiErrorException(response);
+            }
+        }
+
+        private async Task<MercadoPagoResponse> SendRawResponseAsync(
+            string path,
+            HttpMethod httpMethod,
+            object request,
+            RequestOptions requestOptions,
+            CancellationToken cancellationToken)
+        {
+            requestOptions = BuildRequestOptions(requestOptions);
+            try
+            {
+                MercadoPagoRequest mercadoPagoRequest = await BuildRequestAsync(
+                    path, httpMethod, request, requestOptions).ConfigureAwait(false);
+                return await HttpClient.SendAsync(
+                    mercadoPagoRequest, requestOptions.RetryStrategy, cancellationToken).ConfigureAwait(false);
+            }
+            catch (Exception ex)
+            {
+                throw new MercadoPagoException(ex);
+            }
+        }
+
         private RequestOptions BuildRequestOptions(RequestOptions requestOptions)
         {
             if (requestOptions == null)

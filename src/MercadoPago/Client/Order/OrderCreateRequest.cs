@@ -106,6 +106,12 @@ namespace MercadoPago.Client.Order
         public OrderShipmentRequest Shipment { get; set; }
 
         /// <summary>
+        /// Discounts offered for QR order payments, grouped by payment method.
+        /// </summary>
+        [JsonProperty("discounts")]
+        public OrderDiscountsRequest Discounts { get; set; }
+
+        /// <summary>
         /// Free-form dictionary for any additional metadata to attach to the order.
         /// </summary>
         public IDictionary<string, object> AdditionalInfo { get; set; }
@@ -115,5 +121,32 @@ namespace MercadoPago.Client.Order
         /// </summary>
         /// <seealso cref="OrderIntegrationDataRequest"/>
         public OrderIntegrationDataRequest IntegrationData { get; set; }
+    }
+
+    /// <summary>
+    /// QR order discounts grouped by eligible payment method.
+    /// </summary>
+    public class OrderDiscountsRequest
+    {
+        /// <summary>
+        /// Discounted totals for each eligible payment method.
+        /// </summary>
+        public IList<OrderDiscountPaymentMethodRequest> PaymentMethods { get; set; }
+    }
+
+    /// <summary>
+    /// Discounted total for a QR order payment method.
+    /// </summary>
+    public class OrderDiscountPaymentMethodRequest
+    {
+        /// <summary>
+        /// Payment method type eligible for this discounted total.
+        /// </summary>
+        public string Type { get; set; }
+
+        /// <summary>
+        /// Total amount after applying the discount, expressed as a decimal string.
+        /// </summary>
+        public string NewTotalAmount { get; set; }
     }
 }

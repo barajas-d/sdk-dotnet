@@ -111,6 +111,46 @@
         }
 
         /// <summary>
+        /// Simulates a final status for a Point order as an asynchronous operation.
+        /// A successful request returns 204 with no response body.
+        /// </summary>
+        /// <param name="id">The order ID.</param>
+        /// <param name="request">The final status and optional payment method details.</param>
+        /// <param name="requestOptions"><see cref="RequestOptions"/>.</param>
+        /// <param name="cancellationToken">Cancellation token.</param>
+        /// <returns>A task representing the completed event request.</returns>
+        public Task CreateEventAsync(
+            string id,
+            OrderEventRequest request,
+            RequestOptions requestOptions = null,
+            CancellationToken cancellationToken = default)
+        {
+            if (request == null)
+            {
+                throw new System.ArgumentNullException(nameof(request));
+            }
+
+            return SendWithoutResponseBodyAsync(
+                $"/v1/orders/{id}/events", HttpMethod.POST, request, requestOptions, cancellationToken);
+        }
+
+        /// <summary>
+        /// Simulates a final status for a Point order synchronously.
+        /// A successful request returns 204 with no response body.
+        /// </summary>
+        /// <param name="id">The order ID.</param>
+        /// <param name="request">The final status and optional payment method details.</param>
+        /// <param name="requestOptions"><see cref="RequestOptions"/>.</param>
+        public void CreateEvent(
+            string id,
+            OrderEventRequest request,
+            RequestOptions requestOptions = null)
+        {
+            CreateEventAsync(id, request, requestOptions)
+                .ConfigureAwait(false).GetAwaiter().GetResult();
+        }
+
+        /// <summary>
         /// Retrieves an existing order by its ID as an asynchronous operation.
         /// </summary>
         /// <param name="id">The order ID.</param>

@@ -98,5 +98,10 @@ namespace MercadoPago.Resource.Order
         /// List of <see cref="OrderPaymentDiscount"/> entries representing discounts applied to this specific payment.
         /// </summary>
         public IList<OrderPaymentDiscount> Discounts { get; set; }
+
+        /// <summary>
+        /// Payment method used for QR payment transactions, when included in the response.
+        /// </summary>
+        public string PaymentMethodId { get; set; }
     }
 }
